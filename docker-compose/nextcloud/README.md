@@ -15,6 +15,7 @@
 | Internet connectivity | diagnose, see below |
 | AppAPI deploy daemon | not using Ex-Apps: `occ app:disable app_api` |
 | Talk High-performance backend | optional, only for calls with 3+ people |
+| Office | `eurooffice` service + app, see below |
 
 Hook scripts must stay executable (`chmod +x hooks/*/*.sh`), the image skips non-executable ones.
 
@@ -40,6 +41,17 @@ docker exec nextcloud-db mariadb-dump -u root -p"$DB_ROOT_PASSWORD" --single-tra
 1. NPM -> proxy host `cloud.vidolov.net` -> Custom locations -> `/push/` -> `http://192.168.2.2:8012/`
    (Advanced tab, if needed: `proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "Upgrade";`)
 2. Once `nextcloud-push` is running: `docker exec -u www-data nextcloud php occ notify_push:setup https://cloud.vidolov.net/push`
+
+#### Euro-Office ("Nextcloud Office": edit docx/xlsx/pptx in the browser)
+Service `eurooffice` (single container, bundles postgres/redis/rabbitmq). `hooks/before-starting` installs the
+`eurooffice` app and sets its URLs + JWT secret from `EUROOFFICE_*` env vars, so nothing is configured by hand.
+- Browsers use `https://${EUROOFFICE_DOMAIN}`; Nextcloud and Euro-Office talk internally (`http://eurooffice`, `http://nextcloud`).
+- NPM: new proxy host `office.vidolov.net` -> `http://192.168.2.2:8013`, **Websockets Support ON**, SSL cert, Force SSL.
+  Advanced: `client_max_body_size 16g;`
+- DNS: `office.vidolov.net` -> public IP (same as `cloud`).
+- Only one office app may be enabled: `occ app:disable richdocuments` / `onlyoffice` if present.
+- Check: `occ eurooffice:documentserver --check`, then open a .docx in Files.
+- Upgrade: bump `EUROOFFICE_TAG` (releases: https://github.com/Euro-Office/DocumentServer/releases).
 
 #### Internet connectivity
 ```bash

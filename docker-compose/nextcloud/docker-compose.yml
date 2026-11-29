@@ -10,7 +10,7 @@ services:
     image: mariadb:${DB_TAG} # 12.0 now; 12.3 LTS once on Nextcloud 35. Never leave unpinned, never downgrade in place.
     container_name: nextcloud-db
     restart: unless-stopped
-    command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW --binlog-expire-logs-seconds=259200 # keep binlogs 3 days (default: forever)
+    command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW --binlog-expire-logs-seconds=259200 --innodb-log-file-size=256M --innodb-buffer-pool-size=512M # binlogs 3 days (default: forever); redo log + buffer pool per serverinfo advisor
     volumes:
       - ${PATH_HOST_DOCKER}/mariadb:/var/lib/mysql
     environment:
@@ -76,6 +76,10 @@ services:
       # - NEXTCLOUD_DATA_DIR=/data # can't set outside www because of permission issues
       - NEXTCLOUD_TRUSTED_DOMAINS=${NEXTCLOUD_DOMAIN} 192.168.2.2 # first install only
       - OVERWRITECLIURL=https://${NEXTCLOUD_DOMAIN} # links built outside a web request (cron, emails)
+
+      # Euro-Office (applied by hooks/before-starting/10-settings.sh)
+      - EUROOFFICE_DOMAIN=${EUROOFFICE_DOMAIN}
+      - EUROOFFICE_JWT_SECRET=${EUROOFFICE_JWT_SECRET}
       # 172.16.0.0/12 = docker networks, needed by notify_push (read at runtime, unlike TRUSTED_DOMAINS)
       - TRUSTED_PROXIES=192.168.2.2 172.16.0.0/12
 
@@ -184,6 +188,36 @@ services:
       - --denied-peer-ip=::1
       - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
       - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+
+  # Euro-Office Document Server (ONLYOFFICE fork, "Nextcloud Office"). Bundles postgres, redis, rabbitmq.
+  # Browsers: https://${EUROOFFICE_DOMAIN} -> NPM -> 192.168.2.2:${EUROOFFICE_PORT}
+  # Nextcloud <-> Euro-Office talk internally (http://eurooffice, http://nextcloud), see hooks/before-starting
+  eurooffice:
+    image: ghcr.io/euro-office/documentserver:${EUROOFFICE_TAG}
+    container_name: nextcloud-eurooffice
+    restart: unless-stopped
+    stop_grace_period: 60s
+    ports:
+      - ${EUROOFFICE_PORT}:80
+    volumes:
+      - ${PATH_HOST_DOCKER}/eurooffice/data:/var/lib/euro-office/documentserver # documents cache
+      - ${PATH_HOST_DOCKER}/eurooffice/private:/var/www/euro-office/Data # runtime keys
+      - ${PATH_HOST_DOCKER}/eurooffice/logs:/var/log/euro-office/documentserver
+      - ${PATH_HOST_DOCKER}/eurooffice/postgresql:/var/lib/postgresql # bundled DB
+    environment:
+      - TZ=Europe/Sofia
+      - JWT_ENABLED=true
+      - JWT_SECRET=${EUROOFFICE_JWT_SECRET}
+      - JWT_HEADER=Authorization
+      - ALLOW_PRIVATE_IP_ADDRESS=true # needed to fetch files from http://nextcloud (docker network)
+      - NGINX_CLIENT_MAX_BODY_SIZE=${FILE_UPLOAD_MAX_SIZE}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost/healthcheck | grep -q true"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
 
   whiteboard:

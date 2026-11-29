@@ -20,4 +20,16 @@ if ! php /var/www/html/occ app:list --enabled --output=json | grep -q '"notify_p
   occ app:install notify_push
 fi
 
+# Euro-Office ("Nextcloud Office"): install the app and point it at the document server
+if [ -n "${EUROOFFICE_DOMAIN:-}" ] && [ -n "${EUROOFFICE_JWT_SECRET:-}" ]; then
+  if ! php /var/www/html/occ app:list --enabled --output=json | grep -q '"eurooffice"'; then
+    occ app:install eurooffice
+  fi
+  occ config:app:set eurooffice DocumentServerUrl --value="https://${EUROOFFICE_DOMAIN}/" # browsers
+  occ config:app:set eurooffice DocumentServerInternalUrl --value="http://eurooffice/"  # nextcloud -> server
+  occ config:app:set eurooffice StorageUrl --value="http://nextcloud/"                  # server -> nextcloud
+  occ config:app:set eurooffice jwt_secret --value="${EUROOFFICE_JWT_SECRET}"
+  occ config:app:set eurooffice jwt_header --value="Authorization"
+fi
+
 exit 0
