@@ -7,10 +7,10 @@
 
 services:
   nextcloud_db:
-    image: mariadb
+    image: mariadb:${DB_TAG} # 12.0 now; 12.3 LTS once on Nextcloud 35. Never leave unpinned, never downgrade in place.
     container_name: ${COMPOSE_PROJECT_NAME}-db
     restart: unless-stopped
-    command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW
+    command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW --binlog-expire-logs-seconds=259200 # keep binlogs 3 days (default: forever)
     volumes:
       - ${PATH_HOST_DOCKER}/mariadb:/var/lib/mysql
     environment:
@@ -19,6 +19,7 @@ services:
       - MYSQL_PASSWORD=${DB_PASSWORD}
       - MYSQL_DATABASE=nextcloud_database
       - MYSQL_USER=nextcloud_user
+      - MARIADB_AUTO_UPGRADE=1 # run mariadb-upgrade (with backup) when DB_TAG is raised
     healthcheck:
       test: ["CMD", "mariadb", "--user=nextcloud_user",  "--password=${DB_PASSWORD}", "--execute", "use nextcloud_database; show tables;"]
       interval: 2s
@@ -35,7 +36,7 @@ services:
 
 
   nextcloud:
-    image: nextcloud
+    image: nextcloud:${NEXTCLOUD_TAG} # pin! Nextcloud can't skip major versions
     container_name: ${COMPOSE_PROJECT_NAME}
     restart: unless-stopped
     ports:
@@ -43,10 +44,17 @@ services:
     volumes:
       - ${PATH_HOST_DOCKER}/nextcloud:/var/www/html # /var/www/html/custom_apps, /var/www/html/config, /var/www/html/themes
       - ${PATH_HOST_USERS}:/var/www/html/data # all nextcloud users files
+      - /zpool/docker/ffmpeg/ffmpeg:/usr/bin/ffmpeg:ro
+      - /zpool/docker/ffmpeg/ffprobe:/usr/bin/ffprobe:ro
+      - ./hooks/before-starting:/docker-entrypoint-hooks.d/before-starting:ro # occ settings on every start
+      - ./hooks/post-upgrade:/docker-entrypoint-hooks.d/post-upgrade:ro # expensive repairs after upgrades
 
     devices:
       - /dev/dri:/dev/dri # Enable videocard access for hardware acceleration
 
+    group_add:
+      - "105" # stat -c "%g" /dev/dri/renderD128
+    
     environment:
       # Timezone
       - TZ=Europe/Sofia
@@ -64,7 +72,8 @@ services:
       # NC
       # - NEXTCLOUD_DATA_DIR=/data # can't set outside www because of permission issues
       - NEXTCLOUD_TRUSTED_DOMAINS=cloud.vidolov.net 192.168.2.2
-      - TRUSTED_PROXIES=192.168.2.2
+      # 172.16.0.0/12 = docker networks, needed by notify_push (read at runtime, unlike TRUSTED_DOMAINS)
+      - TRUSTED_PROXIES=192.168.2.2 172.16.0.0/12
 
       # REDIS
       - REDIS_HOST=nextcloud_redis
@@ -86,6 +95,14 @@ services:
       # MAIL_FROM_ADDRESS (not set by default): Set the local-part for the 'from' field in the emails sent by Nextcloud.
       # MAIL_DOMAIN (not set by default): Set a different domain for the emails than the domain where Nextcloud is installed.
       # At least SMTP_HOST, MAIL_FROM_ADDRESS and MAIL_DOMAIN must be set for the configurations to be applied.
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_SECURE=${SMTP_SECURE:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_AUTHTYPE=${SMTP_AUTHTYPE:-LOGIN}
+      - SMTP_NAME=${SMTP_NAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS:-}
+      - MAIL_DOMAIN=${MAIL_DOMAIN:-}
 
       # Memories
       - MEMORIES_VAAPI=1 # use hardware acceleration
@@ -97,43 +114,78 @@ services:
         condition: service_healthy
 
 
+  # Client Push (notify_push). Binary comes from the notify_push app, installed by hooks/before-starting.
+  # Restarts until the app exists. Proxy https://cloud.vidolov.net/push/ -> this port (see README).
+  notify_push:
+    image: nextcloud:${NEXTCLOUD_TAG}
+    container_name: ${COMPOSE_PROJECT_NAME}-push
+    restart: unless-stopped
+    user: www-data
+    entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push
+    ports:
+      - ${PUSH_PORT}:7867
+    volumes:
+      - ${PATH_HOST_DOCKER}/nextcloud:/var/www/html:ro
+    environment:
+      - PORT=7867
+      - NEXTCLOUD_URL=http://nextcloud
+      - DATABASE_URL=mysql://nextcloud_user:${DB_PASSWORD}@nextcloud_db/nextcloud_database # URL-encode special chars in the password
+      - DATABASE_PREFIX=oc_
+      - REDIS_URL=redis://nextcloud_redis
+    depends_on:
+      - nextcloud
+
+
+  # TURN for Talk. Talk admin -> TURN server: turn:cloud.vidolov.net:3478 (UDP+TCP), secret = COTURN_SECRET
+  # Router: forward 3478 tcp+udp and COTURN_MIN_PORT-COTURN_MAX_PORT udp to 192.168.2.2
+  # Disabled: only starts with the "coturn" profile (COMPOSE_PROFILES=coturn in env, or --profile coturn)
   coturn:
-    image: coturn/coturn:latest
+    profiles: [coturn]
+    image: coturn/coturn:4.7
     container_name: ${COMPOSE_PROJECT_NAME}-coturn
     restart: unless-stopped
     volumes:
       - ${PATH_HOST_DOCKER}/coturn:/var/lib/coturn
-    #   - ./coturn/turnserver.conf:/etc/turnserver.conf:ro
-    #   - ./coturn/privkey.pem:/etc/ssl/private/privkey.pem:ro
-    #   - ./coturn/cert.pem:/etc/ssl/certs/cert.pem:ro
     ports:
-      # STUN/TURN
       - "3478:3478"
       - "3478:3478/udp"
-      # - "3479:3479"
-      # - "3479:3479/udp"
-      - "9080:80"
-      - "9080:80/udp"
-      # STUN/TURN SSL
-      - "5349:5349"
-      - "5349:5349/udp"
-      # - "5350:5350"
-      # - "5350:5350/udp"
-      - "9443:443"
-      - "9443:443/udp"
-      # Relay Ports
-      - "65000-65005:65000-65005"
-      - "65000-65005:65000-65005/udp"
-    environment:
-      - TURN_ENABLE=1
-      - TURN_SECRET=${COTURN_SECRET}
-      - MIN_PORT=65000
-      - MAX_PORT=65005
+      - "${COTURN_MIN_PORT}-${COTURN_MAX_PORT}:${COTURN_MIN_PORT}-${COTURN_MAX_PORT}/udp" # relay; keep small, each port = 1 docker-proxy
+    # The image ignores env vars like TURN_SECRET; config must be passed as args (-n = no config file)
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${COTURN_SECRET}
+      - --realm=cloud.vidolov.net
+      - --external-ip=$$(detect-external-ip) # public IP advertised for relays, detected on start
+      - --min-port=${COTURN_MIN_PORT}
+      - --max-port=${COTURN_MAX_PORT}
+      - --no-tls # no certs; Talk works fine with plain TURN (media is DTLS-SRTP encrypted anyway)
+      - --no-dtls
+      - --no-cli
+      - --no-multicast-peers
+      - --stale-nonce=600
+      - --total-quota=0
+      - --bps-capacity=0
+      # don't let TURN be used to reach the LAN / docker networks
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 
 
-  whiteboard-server:
-    # image: nextcloud/aio-whiteboard
+  whiteboard:
     image: ghcr.io/nextcloud-releases/whiteboard:release
+    container_name: ${COMPOSE_PROJECT_NAME}-whiteboard
+    restart: unless-stopped
     ports:
     - ${WHITEBOARD_PORT}:3002
     environment:

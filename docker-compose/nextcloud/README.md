@@ -1,6 +1,53 @@
 > NOTE: Beware of coturn port forward range: even 500 ports take 10gb ram!!
 
 ### NextCloud
+
+### Setup warnings (admin overview) — how they're handled
+
+| Warning | Fix |
+|---|---|
+| Default phone region, Maintenance window, Missing indices | `hooks/before-starting/10-settings.sh` (every start) |
+| Mimetype migrations | `hooks/post-upgrade/10-repair.sh` (after upgrades); first time run it by hand, see below |
+| Client Push | `notify_push` service + NPM location, see below |
+| MariaDB 12 | pinned `mariadb:12.0`; supported again as 12.3 LTS from Nextcloud 35, see below |
+| Email | fill `SMTP_*` / `MAIL_*` in `.env` |
+| HSTS | NPM -> Proxy host `cloud.vidolov.net` -> SSL -> enable **HSTS** (TLS terminates there) |
+| Internet connectivity | diagnose, see below |
+| AppAPI deploy daemon | not using Ex-Apps: `occ app:disable app_api` |
+| Talk High-performance backend | optional, only for calls with 3+ people |
+
+Hook scripts must stay executable (`chmod +x hooks/*/*.sh`), the image skips non-executable ones.
+
+#### One-time commands
+```bash
+occ() { docker exec -u www-data nextcloud php occ "$@"; }
+occ maintenance:repair --include-expensive   # mimetype migrations, can take a while
+occ db:add-missing-indices
+occ log:tail 50                               # see what the "errors in the log" are
+```
+
+#### MariaDB version
+Nextcloud 35 supports MariaDB 10.11 LTS - 12.3 LTS. Running 12.0 on Nextcloud 32-34 is unsupported but works.
+Plan: upgrade Nextcloud one major at a time (`NEXTCLOUD_TAG=33-apache`, deploy, check, repeat up to 35), then `DB_TAG=12.3`.
+`MARIADB_AUTO_UPGRADE=1` upgrades the data files on start. Upgrading in place is fine; **downgrading is not** (needs dump/restore).
+Always take a dump first:
+```bash
+docker exec nextcloud-db mariadb-dump -u root -p"$DB_ROOT_PASSWORD" --single-transaction --routines \
+  --databases nextcloud_database > /zpool/docker/nextcloud/nc-db-$(date +%F).sql
+```
+
+#### Client Push (notify_push)
+1. NPM -> proxy host `cloud.vidolov.net` -> Custom locations -> `/push/` -> `http://192.168.2.2:8012/`
+   (Advanced tab, if needed: `proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "Upgrade";`)
+2. Once `nextcloud-push` is running: `docker exec -u www-data nextcloud php occ notify_push:setup https://cloud.vidolov.net/push`
+
+#### Internet connectivity
+```bash
+docker exec nextcloud curl -sSI https://www.nextcloud.com | head -1
+docker exec nextcloud getent hosts www.nextcloud.com    # DNS (AdGuard blocking?)
+```
+If the server is intentionally offline: `occ config:system:set has_internet_connection --type=boolean --value=false`
+
 Disable WebAuth: `occ config:system:set --type boolean --value false auth.webauthn.enabled`
 
 ### Theming
