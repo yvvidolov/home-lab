@@ -2,6 +2,7 @@
 services:
   adguardhome:
     image: adguard/adguardhome:latest
+    restart: unless-stopped # LAN DNS: must come back after reboot / docker restart
     ports:
       - 53:53/tcp # plain dns over tcp
       - 53:53/udp # plain dns over udp
