@@ -191,6 +191,8 @@ services:
 
 
   # Euro-Office Document Server (ONLYOFFICE fork, "Nextcloud Office"). Bundles postgres, redis, rabbitmq.
+  # Only mount the (initially empty) private keys dir. postgresql, App_Data and log dirs are pre-populated in the
+  # image and an empty bind mount hides them (postgres fails to start). They hold only transient session state/cache.
   # Browsers: https://${EUROOFFICE_DOMAIN} -> NPM -> 192.168.2.2:${EUROOFFICE_PORT}
   # Nextcloud <-> Euro-Office talk internally (http://eurooffice, http://nextcloud), see hooks/before-starting
   eurooffice:
@@ -201,10 +203,7 @@ services:
     ports:
       - ${EUROOFFICE_PORT}:80
     volumes:
-      - ${PATH_HOST_DOCKER}/eurooffice/data:/var/lib/euro-office/documentserver # documents cache
       - ${PATH_HOST_DOCKER}/eurooffice/private:/var/www/euro-office/Data # runtime keys
-      - ${PATH_HOST_DOCKER}/eurooffice/logs:/var/log/euro-office/documentserver
-      - ${PATH_HOST_DOCKER}/eurooffice/postgresql:/var/lib/postgresql # bundled DB
     environment:
       - TZ=Europe/Sofia
       - JWT_ENABLED=true
