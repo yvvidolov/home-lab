@@ -8,7 +8,7 @@
 services:
   nextcloud_db:
     image: mariadb:${DB_TAG} # 12.0 now; 12.3 LTS once on Nextcloud 35. Never leave unpinned, never downgrade in place.
-    container_name: ${COMPOSE_PROJECT_NAME}-db
+    container_name: nextcloud-db
     restart: unless-stopped
     command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW --binlog-expire-logs-seconds=259200 # keep binlogs 3 days (default: forever)
     volumes:
@@ -29,7 +29,7 @@ services:
 
   nextcloud_redis:
     image: redis:alpine
-    container_name: ${COMPOSE_PROJECT_NAME}-redis
+    container_name: nextcloud-redis
     volumes:
       - ${PATH_HOST_DOCKER}/redis:/data
     restart: unless-stopped
@@ -37,7 +37,7 @@ services:
 
   nextcloud:
     image: nextcloud:${NEXTCLOUD_TAG} # pin! Nextcloud can't skip major versions
-    container_name: ${COMPOSE_PROJECT_NAME}
+    container_name: nextcloud
     restart: unless-stopped
     ports:
       - ${PORT_HTTP}:80
@@ -118,7 +118,7 @@ services:
   # Restarts until the app exists. Proxy https://cloud.vidolov.net/push/ -> this port (see README).
   notify_push:
     image: nextcloud:${NEXTCLOUD_TAG}
-    container_name: ${COMPOSE_PROJECT_NAME}-push
+    container_name: nextcloud-push
     restart: unless-stopped
     user: www-data
     entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push
@@ -142,7 +142,7 @@ services:
   coturn:
     profiles: [coturn]
     image: coturn/coturn:4.7
-    container_name: ${COMPOSE_PROJECT_NAME}-coturn
+    container_name: nextcloud-coturn
     restart: unless-stopped
     volumes:
       - ${PATH_HOST_DOCKER}/coturn:/var/lib/coturn
@@ -184,7 +184,7 @@ services:
 
   whiteboard:
     image: ghcr.io/nextcloud-releases/whiteboard:release
-    container_name: ${COMPOSE_PROJECT_NAME}-whiteboard
+    container_name: nextcloud-whiteboard
     restart: unless-stopped
     ports:
     - ${WHITEBOARD_PORT}:3002
