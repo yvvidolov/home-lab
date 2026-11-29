@@ -74,7 +74,8 @@ services:
 
       # NC
       # - NEXTCLOUD_DATA_DIR=/data # can't set outside www because of permission issues
-      - NEXTCLOUD_TRUSTED_DOMAINS=cloud.vidolov.net 192.168.2.2
+      - NEXTCLOUD_TRUSTED_DOMAINS=${NEXTCLOUD_DOMAIN} 192.168.2.2 # first install only
+      - OVERWRITECLIURL=https://${NEXTCLOUD_DOMAIN} # links built outside a web request (cron, emails)
       # 172.16.0.0/12 = docker networks, needed by notify_push (read at runtime, unlike TRUSTED_DOMAINS)
       - TRUSTED_PROXIES=192.168.2.2 172.16.0.0/12
 
@@ -118,7 +119,7 @@ services:
 
 
   # Client Push (notify_push). Binary comes from the notify_push app, installed by hooks/before-starting.
-  # Restarts until the app exists. Proxy https://cloud.vidolov.net/push/ -> this port (see README).
+  # Restarts until the app exists. Proxy https://<NEXTCLOUD_DOMAIN>/push/ -> this port (see README).
   notify_push:
     image: nextcloud:${NEXTCLOUD_TAG}
     container_name: nextcloud-push
@@ -139,7 +140,7 @@ services:
       - nextcloud
 
 
-  # TURN for Talk. Talk admin -> TURN server: turn:cloud.vidolov.net:3478 (UDP+TCP), secret = COTURN_SECRET
+  # TURN for Talk. Talk admin -> TURN server: turn:<NEXTCLOUD_DOMAIN>:3478 (UDP+TCP), secret = COTURN_SECRET
   # Router: forward 3478 tcp+udp and COTURN_MIN_PORT-COTURN_MAX_PORT udp to 192.168.2.2
   # Disabled: only starts with the "coturn" profile (COMPOSE_PROFILES=coturn in env, or --profile coturn)
   coturn:
@@ -161,7 +162,7 @@ services:
       - --fingerprint
       - --use-auth-secret
       - --static-auth-secret=${COTURN_SECRET}
-      - --realm=cloud.vidolov.net
+      - --realm=${NEXTCLOUD_DOMAIN}
       - --external-ip=$$(detect-external-ip) # public IP advertised for relays, detected on start
       - --min-port=${COTURN_MIN_PORT}
       - --max-port=${COTURN_MAX_PORT}
@@ -192,6 +193,6 @@ services:
     ports:
     - ${WHITEBOARD_PORT}:3002
     environment:
-    - NEXTCLOUD_URL=https://cloud.vidolov.net
+    - NEXTCLOUD_URL=https://${NEXTCLOUD_DOMAIN}
     - JWT_SECRET_KEY=${WHITEBOARD_JWT_SECRET}
     
