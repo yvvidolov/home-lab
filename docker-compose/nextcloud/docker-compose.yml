@@ -21,10 +21,13 @@ services:
       - MYSQL_USER=nextcloud_user
       - MARIADB_AUTO_UPGRADE=1 # run mariadb-upgrade (with backup) when DB_TAG is raised
     healthcheck:
-      test: ["CMD", "mariadb", "--user=nextcloud_user",  "--password=${DB_PASSWORD}", "--execute", "use nextcloud_database; show tables;"]
+      # TCP, not the socket: during init/auto-upgrade MariaDB runs a temporary server with networking off,
+      # which the socket check would report as healthy before Nextcloud can actually connect
+      test: ["CMD", "mariadb", "--host=127.0.0.1", "--protocol=tcp", "--user=nextcloud_user", "--password=${DB_PASSWORD}", "--execute", "use nextcloud_database; show tables;"]
       interval: 2s
       timeout: 2s
       retries: 30
+      start_period: 300s # mariadb-upgrade after a version bump can take a while
 
 
   nextcloud_redis:
