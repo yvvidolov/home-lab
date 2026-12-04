@@ -1,7 +1,17 @@
 #!/bin/sh
 # Runs as www-data on every container start (nextcloud image hook).
 # Keep every command idempotent and never fail the start: a non-zero exit stops the container.
-occ() { php /var/www/html/occ "$@" || echo "hook: occ $* failed (ignored)"; }
+# On failure print only command/app/key: full args would put secrets into docker logs
+occ() { php /var/www/html/occ "$@" || echo "hook: occ $1 $2 $3 failed (ignored)"; }
+
+# A redeploy may restart db and nextcloud together (depends_on is only honoured on a fresh "up"):
+# wait up to 3 min for the database, otherwise every occ call below fails
+i=0
+until php /var/www/html/occ app:list --enabled >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -ge 90 ]; then echo "hook: database not reachable, skipping settings"; exit 0; fi
+  sleep 2
+done
 
 # "Default phone region"
 occ config:system:set default_phone_region --value="${DEFAULT_PHONE_REGION:-BG}"
