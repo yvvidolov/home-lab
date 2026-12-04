@@ -36,8 +36,12 @@ fi
 # Plain sets of the whole value, so re-running is harmless. Secrets must be hex (they go into JSON).
 if [ -n "${TALK_SIGNALING_SECRET:-}" ] && [ -n "${TALK_TURN_SECRET:-}" ] && [ -n "${TALK_RECORDING_SECRET:-}" ]; then
   occ config:app:set spreed signaling_servers --value="{\"servers\":[{\"server\":\"https://${NEXTCLOUD_DOMAIN}/standalone-signaling/\",\"verify\":true}],\"secret\":\"${TALK_SIGNALING_SECRET}\"}"
-  occ config:app:set spreed turn_servers --type=array --value="[{\"schemes\":\"turn\",\"server\":\"${NEXTCLOUD_DOMAIN}:3478\",\"secret\":\"${TALK_TURN_SECRET}\",\"protocols\":\"udp,tcp\"}]"
-  occ config:app:set spreed stun_servers --type=array --value="[\"${NEXTCLOUD_DOMAIN}:3478\"]"
+  # TURN/STUN: config:app:set --type=array needs an interactive "yes", so use talk's own commands (delete+add = idempotent)
+  php /var/www/html/occ talk:turn:delete turn "${NEXTCLOUD_DOMAIN}:3478" udp,tcp >/dev/null 2>&1
+  occ talk:turn:add turn "${NEXTCLOUD_DOMAIN}:3478" udp,tcp --secret="${TALK_TURN_SECRET}"
+  php /var/www/html/occ talk:stun:delete stun.nextcloud.com:443 >/dev/null 2>&1 # default public STUN, ours is enough
+  php /var/www/html/occ talk:stun:delete "${NEXTCLOUD_DOMAIN}:3478" >/dev/null 2>&1
+  occ talk:stun:add "${NEXTCLOUD_DOMAIN}:3478"
   occ config:app:set spreed recording_servers --value="{\"servers\":[{\"server\":\"http://nextcloud-talk-recording:1234\",\"verify\":false}],\"secret\":\"${TALK_RECORDING_SECRET}\"}"
   occ config:app:set spreed call_recording_transcription --value=yes  # needs a speech-to-text provider (integration_openai)
   occ config:app:set spreed call_recording_summary --value=yes        # needs a summary provider (integration_openai)

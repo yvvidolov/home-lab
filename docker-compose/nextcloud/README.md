@@ -63,7 +63,8 @@ One-time setup:
 2. `mkdir -p /zpool/docker/nextcloud/talk-recording && chown 122:122 /zpool/docker/nextcloud/talk-recording`
 3. Router: forward **3478 tcp+udp** only. Remove old coturn 65000-65005 forward. Never forward 8015 / 1234.
 4. NPM -> proxy host `cloud.vidolov.net` -> Custom locations -> `/standalone-signaling/` -> `http://192.168.2.2:8015/`
-   Advanced: `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "Upgrade";`
+   Advanced (gear icon): `proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "Upgrade";`
+   Do NOT add `proxy_http_version`: NPM already sets it, a duplicate fails the config and NPM takes the whole host offline (404).
 5. Check: Admin -> Talk -> HPB, TURN and recording server all green (TURN "test" button). Test a 3-person call, one on mobile data.
 6. Start recordings as **audio only** (the recording container is sized for that; video may get OOM-killed).
 
