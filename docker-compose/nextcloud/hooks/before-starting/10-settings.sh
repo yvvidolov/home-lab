@@ -39,9 +39,10 @@ if [ -n "${TALK_SIGNALING_SECRET:-}" ] && [ -n "${TALK_TURN_SECRET:-}" ] && [ -n
   # TURN/STUN: config:app:set --type=array needs an interactive "yes", so use talk's own commands (delete+add = idempotent)
   php /var/www/html/occ talk:turn:delete turn "${NEXTCLOUD_DOMAIN}:3478" udp,tcp >/dev/null 2>&1
   occ talk:turn:add turn "${NEXTCLOUD_DOMAIN}:3478" udp,tcp --secret="${TALK_TURN_SECRET}"
-  php /var/www/html/occ talk:stun:delete stun.nextcloud.com:443 >/dev/null 2>&1 # default public STUN, ours is enough
+  # Talk refills an empty STUN list with stun.nextcloud.com:443, so add ours before removing the default
   php /var/www/html/occ talk:stun:delete "${NEXTCLOUD_DOMAIN}:3478" >/dev/null 2>&1
   occ talk:stun:add "${NEXTCLOUD_DOMAIN}:3478"
+  php /var/www/html/occ talk:stun:delete stun.nextcloud.com:443 >/dev/null 2>&1 # default public STUN, ours is enough
   occ config:app:set spreed recording_servers --value="{\"servers\":[{\"server\":\"http://nextcloud-talk-recording:1234\",\"verify\":false}],\"secret\":\"${TALK_RECORDING_SECRET}\"}"
   occ config:app:set spreed call_recording_transcription --value=yes  # needs a speech-to-text provider (integration_openai)
   occ config:app:set spreed call_recording_summary --value=yes        # needs a summary provider (integration_openai)
