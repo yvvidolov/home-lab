@@ -1,4 +1,5 @@
-> NOTE: Beware of coturn port forward range: even 500 ports take 10gb ram!!
+> NOTE: Never publish big port ranges (e.g. TURN relays): each port = 1 docker-proxy, 500 ports took 10gb ram!!
+> Talk uses the AIO `talk` image, which needs only 3478 tcp+udp.
 
 ### NextCloud
 
@@ -14,7 +15,7 @@
 | HSTS | NPM -> Proxy host `cloud.vidolov.net` -> SSL -> enable **HSTS** (TLS terminates there) |
 | Internet connectivity | diagnose, see below |
 | AppAPI deploy daemon | not using Ex-Apps: `occ app:disable app_api` |
-| Talk High-performance backend | optional, only for calls with 3+ people |
+| Talk High-performance backend | `talk` service + hook + NPM location, see below |
 | Office | `eurooffice` service + app, see below |
 
 Hook scripts must stay executable (`chmod +x hooks/*/*.sh`), the image skips non-executable ones.
@@ -52,6 +53,33 @@ Service `eurooffice` (single container, bundles postgres/redis/rabbitmq). `hooks
 - Only one office app may be enabled: `occ app:disable richdocuments` / `onlyoffice` if present.
 - Check: `occ eurooffice:documentserver --check`, then open a .docx in Files.
 - Upgrade: bump `EUROOFFICE_TAG` (releases: https://github.com/Euro-Office/DocumentServer/releases).
+
+#### Talk: HPB, TURN, recording, transcription + summary
+Services: `talk` (AIO image: signaling + Janus + NATS + eturnal TURN), `talk_recording` (headless Firefox, audio-only sized),
+`taskprocessing` (runs AI tasks right away). `hooks/before-starting` sets signaling/TURN/STUN/recording servers from `TALK_*`.
+
+One-time setup:
+1. Secrets in `.env`: `openssl rand -hex 32` for each `TALK_*_SECRET` (hex only, they're put into JSON).
+2. `mkdir -p /zpool/docker/nextcloud/talk-recording && chown 122:122 /zpool/docker/nextcloud/talk-recording`
+3. Router: forward **3478 tcp+udp** only. Remove old coturn 65000-65005 forward. Never forward 8015 / 1234.
+4. NPM -> proxy host `cloud.vidolov.net` -> Custom locations -> `/standalone-signaling/` -> `http://192.168.2.2:8015/`
+   Advanced: `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "Upgrade";`
+5. Check: Admin -> Talk -> HPB, TURN and recording server all green (TURN "test" button). Test a 3-person call, one on mobile data.
+6. Start recordings as **audio only** (the recording container is sized for that; video may get OOM-killed).
+
+Transcription + summary (whisper/claude server on the PC, OpenAI-compatible):
+1. Install app `integration_openai`.
+2. Admin -> Artificial intelligence -> OpenAI and LocalAI integration: URL `http://192.168.2.195:8642/v1`,
+   API key = transcriber `SERVER_API_KEY`, STT model `whisper-1`, chat model `claude-opus-5-5`, enable chat endpoint,
+   request timeout >= 1800s.
+3. Same page: use it only for Speech-to-text and Summarize; disable other task types.
+4. Recording ends -> file in the room's `Talk/Recordings` -> transcript + summary posted in chat. PC must be on.
+
+```bash
+docker compose logs -f talk talk_recording taskprocessing
+occ talk:signaling:list; occ talk:turn:list; occ talk:stun:list
+occ taskprocessing:task:list   # stuck/failed AI tasks
+```
 
 #### Internet connectivity
 ```bash

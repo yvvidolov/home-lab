@@ -32,4 +32,15 @@ if [ -n "${EUROOFFICE_DOMAIN:-}" ] && [ -n "${EUROOFFICE_JWT_SECRET:-}" ]; then
   occ config:app:set eurooffice jwt_header --value="Authorization"
 fi
 
+# Talk: HPB (signaling), TURN/STUN (both served by the "talk" container) and the recording server.
+# Plain sets of the whole value, so re-running is harmless. Secrets must be hex (they go into JSON).
+if [ -n "${TALK_SIGNALING_SECRET:-}" ] && [ -n "${TALK_TURN_SECRET:-}" ] && [ -n "${TALK_RECORDING_SECRET:-}" ]; then
+  occ config:app:set spreed signaling_servers --value="{\"servers\":[{\"server\":\"https://${NEXTCLOUD_DOMAIN}/standalone-signaling/\",\"verify\":true}],\"secret\":\"${TALK_SIGNALING_SECRET}\"}"
+  occ config:app:set spreed turn_servers --type=array --value="[{\"schemes\":\"turn\",\"server\":\"${NEXTCLOUD_DOMAIN}:3478\",\"secret\":\"${TALK_TURN_SECRET}\",\"protocols\":\"udp,tcp\"}]"
+  occ config:app:set spreed stun_servers --type=array --value="[\"${NEXTCLOUD_DOMAIN}:3478\"]"
+  occ config:app:set spreed recording_servers --value="{\"servers\":[{\"server\":\"http://nextcloud-talk-recording:1234\",\"verify\":false}],\"secret\":\"${TALK_RECORDING_SECRET}\"}"
+  occ config:app:set spreed call_recording_transcription --value=yes  # needs a speech-to-text provider (integration_openai)
+  occ config:app:set spreed call_recording_summary --value=yes        # needs a summary provider (integration_openai)
+fi
+
 exit 0

@@ -76,10 +76,16 @@ services:
       # - NEXTCLOUD_DATA_DIR=/data # can't set outside www because of permission issues
       - NEXTCLOUD_TRUSTED_DOMAINS=${NEXTCLOUD_DOMAIN} 192.168.2.2 # first install only
       - OVERWRITECLIURL=https://${NEXTCLOUD_DOMAIN} # links built outside a web request (cron, emails)
+      - NEXTCLOUD_DOMAIN=${NEXTCLOUD_DOMAIN} # used by hooks (Talk server URLs)
 
       # Euro-Office (applied by hooks/before-starting/10-settings.sh)
       - EUROOFFICE_DOMAIN=${EUROOFFICE_DOMAIN}
       - EUROOFFICE_JWT_SECRET=${EUROOFFICE_JWT_SECRET}
+
+      # Talk HPB / TURN / recording (applied by hooks/before-starting/10-settings.sh)
+      - TALK_TURN_SECRET=${TALK_TURN_SECRET}
+      - TALK_SIGNALING_SECRET=${TALK_SIGNALING_SECRET}
+      - TALK_RECORDING_SECRET=${TALK_RECORDING_SECRET}
       # 172.16.0.0/12 = docker networks, needed by notify_push (read at runtime, unlike TRUSTED_DOMAINS)
       - TRUSTED_PROXIES=192.168.2.2 172.16.0.0/12
 
@@ -144,50 +150,81 @@ services:
       - nextcloud
 
 
-  # TURN for Talk. Talk admin -> TURN server: turn:<NEXTCLOUD_DOMAIN>:3478 (UDP+TCP), secret = COTURN_SECRET
-  # Router: forward 3478 tcp+udp and COTURN_MIN_PORT-COTURN_MAX_PORT udp to 192.168.2.2
-  # Disabled: only starts with the "coturn" profile (COMPOSE_PROFILES=coturn in env, or --profile coturn)
-  coturn:
-    profiles: [coturn]
-    image: coturn/coturn:4.7
-    container_name: nextcloud-coturn
+  # Talk High-performance backend, Nextcloud AIO image: signaling + Janus + NATS + TURN (eturnal) in one container.
+  # Janus media is relayed through the bundled TURN, so only TALK_PORT (tcp+udp) is public: no relay port range,
+  # no docker-proxy per port. Talk settings (signaling/TURN/STUN/recording) are applied by hooks/before-starting.
+  # Router: forward 3478 tcp+udp to 192.168.2.2. NPM: /standalone-signaling/ -> 192.168.2.2:${TALK_SIGNALING_PORT}
+  talk:
+    image: ghcr.io/nextcloud-releases/aio-talk:latest
+    container_name: nextcloud-talk
     restart: unless-stopped
-    volumes:
-      - ${PATH_HOST_DOCKER}/coturn:/var/lib/coturn
+    read_only: true
+    tmpfs: [/run, /opt/eturnal/run, /conf, /tmp]
+    cap_drop: [NET_RAW]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
     ports:
-      - "3478:3478"
+      - "3478:3478/tcp"
       - "3478:3478/udp"
-      - "${COTURN_MIN_PORT}-${COTURN_MAX_PORT}:${COTURN_MIN_PORT}-${COTURN_MAX_PORT}/udp" # relay; keep small, each port = 1 docker-proxy
-    # The image ignores env vars like TURN_SECRET; config must be passed as args (-n = no config file)
-    command:
-      - -n
-      - --log-file=stdout
-      - --listening-port=3478
-      - --fingerprint
-      - --use-auth-secret
-      - --static-auth-secret=${COTURN_SECRET}
-      - --realm=${NEXTCLOUD_DOMAIN}
-      - --external-ip=$$(detect-external-ip) # public IP advertised for relays, detected on start
-      - --min-port=${COTURN_MIN_PORT}
-      - --max-port=${COTURN_MAX_PORT}
-      - --no-tls # no certs; Talk works fine with plain TURN (media is DTLS-SRTP encrypted anyway)
-      - --no-dtls
-      - --no-cli
-      - --no-multicast-peers
-      - --stale-nonce=600
-      - --total-quota=0
-      - --bps-capacity=0
-      # don't let TURN be used to reach the LAN / docker networks
-      - --denied-peer-ip=0.0.0.0-0.255.255.255
-      - --denied-peer-ip=10.0.0.0-10.255.255.255
-      - --denied-peer-ip=100.64.0.0-100.127.255.255
-      - --denied-peer-ip=127.0.0.0-127.255.255.255
-      - --denied-peer-ip=169.254.0.0-169.254.255.255
-      - --denied-peer-ip=172.16.0.0-172.31.255.255
-      - --denied-peer-ip=192.168.0.0-192.168.255.255
-      - --denied-peer-ip=::1
-      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
-      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - "192.168.2.2:${TALK_SIGNALING_PORT}:8081" # LAN only, for NPM. Never forward on the router
+    extra_hosts:
+      - "${NEXTCLOUD_DOMAIN}:192.168.2.2" # reach Nextcloud via NPM on the LAN, not via router hairpin
+    environment:
+      - TZ=Europe/Sofia
+      - NC_DOMAIN=${NEXTCLOUD_DOMAIN}
+      - TALK_HOST=nextcloud-talk
+      - TALK_PORT=3478
+      - TURN_SECRET=${TALK_TURN_SECRET}
+      - SIGNALING_SECRET=${TALK_SIGNALING_SECRET}
+      - INTERNAL_SECRET=${TALK_INTERNAL_SECRET}
+
+
+  # Talk recording server: joins the call as headless Firefox (Xvfb) and encodes with ffmpeg (VA-API).
+  # Sized for AUDIO-ONLY recordings (~0.5-1 GB while recording, ~50 MB idle). A video recording may hit
+  # mem_limit and be OOM-killed. No published port: Nextcloud reaches it at http://nextcloud-talk-recording:1234
+  # First time: mkdir -p ${PATH_HOST_DOCKER}/talk-recording && chown 122:122 ${PATH_HOST_DOCKER}/talk-recording
+  talk_recording:
+    image: ghcr.io/nextcloud-releases/aio-talk-recording:latest
+    container_name: nextcloud-talk-recording
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/conf]
+    security_opt: [no-new-privileges:true]
+    shm_size: 1g # counts toward mem_limit only when used
+    mem_limit: 1500m
+    cpus: 2
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "105" # render group, same as nextcloud
+    volumes:
+      - ${PATH_HOST_DOCKER}/talk-recording:/tmp # in-progress recordings, uploaded to Nextcloud when done
+    extra_hosts:
+      - "${NEXTCLOUD_DOMAIN}:192.168.2.2"
+    environment:
+      - TZ=Europe/Sofia
+      - NC_DOMAIN=${NEXTCLOUD_DOMAIN}
+      - RECORDING_SECRET=${TALK_RECORDING_SECRET}
+      - INTERNAL_SECRET=${TALK_INTERNAL_SECRET}
+
+
+  # Runs AI tasks (speech-to-text, summaries) as soon as they're scheduled, instead of waiting for cron.php.
+  # Exits every 5 min (-t 300) and is restarted, so it picks up config changes (as occ recommends). Polls every 5s.
+  taskprocessing:
+    image: nextcloud:${NEXTCLOUD_TAG}
+    container_name: nextcloud-taskprocessing
+    restart: unless-stopped
+    user: www-data
+    mem_limit: 1g
+    entrypoint: ["php", "/var/www/html/occ", "taskprocessing:worker", "-t", "300", "-i", "5"]
+    volumes:
+      - ${PATH_HOST_DOCKER}/nextcloud:/var/www/html
+      - ${PATH_HOST_USERS}:/var/www/html/data
+    environment:
+      - TZ=Europe/Sofia
+      - PHP_MEMORY_LIMIT=${PHP_SCRIPT_MAX_MEMORY}
+    depends_on:
+      - nextcloud
 
 
   # Euro-Office Document Server (ONLYOFFICE fork, "Nextcloud Office"). Bundles postgres, redis, rabbitmq.
